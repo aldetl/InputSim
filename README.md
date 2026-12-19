@@ -1,8 +1,8 @@
 # InputSim
 
-InputSim is a Windows input-simulation library written in Rust. It provides a native DLL with a versioned C interface for resolving keyboard input and submitting individual keyboard or left mouse button transitions through Win32 `SendInput`.
+InputSim is a native input-submission library written in Rust. Its Windows DLL resolves and submits keyboard/left mouse transitions through Win32 `SendInput`. Its bounded Mac dylib requests tagged native key transitions through Quartz, with a separate versioned C entry point.
 
-Applications can use the DLL from C, C++, Rust, or another language with compatible foreign-function support. [Typing](https://github.com/aldetl/Typing) uses InputSim as its input-simulation component; InputSim can be built independently of Typing.
+Applications can use the DLL from C, C++, Rust, or another language with compatible foreign-function support. [TypingVE](https://github.com/aldetl/TypingVE) uses InputSim as its input-simulation component; InputSim can be built independently of Typing.
 
 ## Current scope
 
@@ -12,7 +12,40 @@ Applications can use the DLL from C, C++, Rust, or another language with compati
 - Attach a caller-supplied, pointer-sized source tag to each submission.
 - Return a result for each resolution or submission so the caller can account for partial sequences and failed releases.
 
-The current implementation targets Windows x86 (32-bit) and x64 (64-bit). macOS and Linux backends are not implemented. Pointer movement, scrolling, right/middle/extra mouse button submission, keyboard interception, shortcut mapping, and automatic text sequencing are outside the current implementation. The additional mouse button constants in the header are reserved interface values; submitting those buttons returns `INPUTSIM_UNSUPPORTED_EVENT`.
+The Windows implementation targets x86 (32-bit) and x64 (64-bit). The Mac development backend targets Apple Silicon/macOS 26.4. Linux is not implemented. Pointer movement, scrolling, right/middle/extra mouse button submission, keyboard interception, shortcut mapping, and automatic text sequencing are outside the current implementation. The additional mouse button constants in the header are reserved interface values; submitting those buttons returns `INPUTSIM_UNSUPPORTED_EVENT`.
+
+## macOS development backend
+
+The Mac posting interface defines
+`post_macos_key_v1(keycode, direction, source_tag)`. Codes 0..127 are native Quartz
+keyboard identities; direction is DOWN=1 or UP=2. `INPUTSIM_POST_REQUESTED=6`
+means Quartz posting was invoked, with no insertion or receiver-delivery guarantee.
+Invalid input returns 1, unsupported native code returns 2, source/event creation
+failure returns 3, and unavailable posting access returns 5. The backend never prompts.
+The caller owns sequencing, physical modifier reconciliation and release accounting.
+v1 posts explicit zero flags. The additive
+`post_macos_key_v2(keycode, direction, flags, source_tag)` accepts Shift/Control/
+Option/Command bits 17..20 and emits flagsChanged for modifier identities.
+The caller supplies modifier state after each transition, owns held-key cleanup,
+and preserves physical modifiers. Other flag bits return INVALID_EVENT before
+native work. Both versions remain stateless; neither has a character or mouse API. The header also declares the additive v3 flags, Unicode-scalar posting, Caps Lock state and diagnostic entry points. See [include/inputsim.h](include/inputsim.h) for their current declarations.
+
+On an Apple Silicon Mac with a provisioned Rust toolchain and dependencies:
+
+```sh
+cargo test --locked --offline
+cargo build --locked --offline --target aarch64-apple-darwin
+```
+
+The dylib is `target/aarch64-apple-darwin/debug/libinputsim.dylib`. TypingVE builds
+it into its own generated target directory, bundles it inside the app, and signs
+it with the containing development bundle. The public header compiles as C/C++ on
+Mac. Windows exports, layouts and result meanings remain unchanged.
+
+A separate native receiver in TypingVE validates actual tagged delivery and caret
+movement when its process has posting permission. Compilation and POST_REQUESTED
+alone do not establish receiver delivery. Windows runtime, hardware/layout and
+public distribution checks remain separate.
 
 ## Build
 
